@@ -29,3 +29,12 @@ cpu = Cpu(mem, u32(0))
 cpu.run(100000)
 print(cpu.get(u32(10)), cpu.halted, cpu.exit_reason)
 ```
+
+## Docs
+
+- [Quick start](daomaidbt/docs/quick-start.md)
+- [Guest memory](daomaidbt/docs/guest-memory.md)
+- [Instruction decoding](daomaidbt/docs/decoding.md)
+- [CPU interpreter](daomaidbt/docs/cpu.md)
+- [Limitations and roadmap](daomaidbt/docs/limitations.md)
+- [Module map](daomaidbt/MODULE_MAP.md)
