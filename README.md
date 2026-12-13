@@ -13,3 +13,19 @@ daomai install tigr-daomaidbt
 ```python
 import daomaidbt
 ```
+
+## Status
+
+Phase 1: a pure-interpreter RV32I core (`daomaidbt.Cpu` over `daomaidbt.GuestMemory`), covering
+the full RV32I base integer ISA. No JIT, no hardware virtualization, no multi-core scheduling yet
+— those need language/compiler features Tigr does not have today; see MODULE_MAP.md.
+
+```python
+from daomaidbt import GuestMemory, Cpu
+
+mem = GuestMemory(1 << 20)
+mem.load(program_bytes, u32(0))
+cpu = Cpu(mem, u32(0))
+cpu.run(100000)
+print(cpu.get(u32(10)), cpu.halted, cpu.exit_reason)
+```

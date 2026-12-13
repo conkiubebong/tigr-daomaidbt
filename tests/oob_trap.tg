@@ -1,0 +1,16 @@
+"""Deliberately traps: run_tests.ps1 checks that this exits non-zero, proving guest memory
+access is bounds-checked (a Tigr runtime trap ends the process; it is not catchable from
+inside a normal executable, so this has to be its own script instead of a try/except case
+in test_rv32i.tg)."""
+from daomaidbt import GuestMemory, Cpu
+
+OP_LOAD: int = 0x03
+
+def enc_i(opcode: int, rd: int, funct3: int, rs1: int, imm12: int) -> u32:
+    return u32(((imm12 & 0xFFF) << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | opcode)
+
+mem = GuestMemory(16)
+mem.write_u32(u32(0), enc_i(OP_LOAD, 1, 0x2, 0, 1000))  # LW x1, 1000(x0): far out of range
+cpu = Cpu(mem, u32(0))
+cpu.run(1)
+print("did not trap: bounds checking regressed")

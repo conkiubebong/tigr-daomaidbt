@@ -1,0 +1,63 @@
+"""RV32I instruction-field decode: pure functions over a raw 32-bit instruction word.
+
+Field positions and immediate encodings follow the public RISC-V unprivileged ISA
+specification (an open standard, not copyrighted source); nothing here is copied from any
+other emulator's source code.
+"""
+
+
+def opcode(instr: u32) -> u32:
+    return instr & u32(0x7F)
+
+def rd(instr: u32) -> u32:
+    return (instr >> 7) & u32(0x1F)
+
+def funct3(instr: u32) -> u32:
+    return (instr >> 12) & u32(0x7)
+
+def rs1(instr: u32) -> u32:
+    return (instr >> 15) & u32(0x1F)
+
+def rs2(instr: u32) -> u32:
+    return (instr >> 20) & u32(0x1F)
+
+def funct7(instr: u32) -> u32:
+    return (instr >> 25) & u32(0x7F)
+
+def _sext(raw: u32, bits: int) -> i32:
+    """Sign-extend the low `bits` bits of `raw` to a full 32-bit value."""
+    shift: int = 32 - bits
+    return (raw << shift).wrapping_into(i32) >> shift
+
+def imm_i(instr: u32) -> i32:
+    """I-type immediate: instr[31:20], sign-extended."""
+    return instr.wrapping_into(i32) >> 20
+
+def imm_s(instr: u32) -> i32:
+    """S-type immediate: instr[31:25] | instr[11:7], sign-extended."""
+    hi: u32 = (instr >> 25) & u32(0x7F)
+    lo: u32 = (instr >> 7) & u32(0x1F)
+    raw: u32 = (hi << 5) | lo
+    return _sext(raw, 12)
+
+def imm_b(instr: u32) -> i32:
+    """B-type immediate (branch byte offset): bit0 is always 0."""
+    b12: u32 = (instr >> 31) & u32(0x1)
+    b11: u32 = (instr >> 7) & u32(0x1)
+    b10_5: u32 = (instr >> 25) & u32(0x3F)
+    b4_1: u32 = (instr >> 8) & u32(0xF)
+    raw: u32 = (b12 << 12) | (b11 << 11) | (b10_5 << 5) | (b4_1 << 1)
+    return _sext(raw, 13)
+
+def imm_u(instr: u32) -> i32:
+    """U-type immediate (LUI/AUIPC): instr[31:12] already in place."""
+    return (instr & u32(0xFFFFF000)).wrapping_into(i32)
+
+def imm_j(instr: u32) -> i32:
+    """J-type immediate (JAL byte offset): bit0 is always 0."""
+    j20: u32 = (instr >> 31) & u32(0x1)
+    j19_12: u32 = (instr >> 12) & u32(0xFF)
+    j11: u32 = (instr >> 20) & u32(0x1)
+    j10_1: u32 = (instr >> 21) & u32(0x3FF)
+    raw: u32 = (j20 << 20) | (j19_12 << 12) | (j11 << 11) | (j10_1 << 1)
+    return _sext(raw, 21)

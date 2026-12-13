@@ -1,0 +1,170 @@
+"""Happy-path and edge-case checks for the Phase 1 RV32I interpreter.
+
+Each instruction word below is hand-encoded with the small helpers at the top of this file
+(the inverse of daomaidbt._decode), following the public RISC-V unprivileged ISA spec.
+"""
+from daomaidbt import GuestMemory, Cpu
+
+checks: int = 0
+
+
+def expect(cond: bool, what: str) -> None:
+    global checks
+    checks += 1
+    if not cond:
+        raise RuntimeError("FAILED: " + what)
+
+
+def enc_r(opcode: int, rd: int, funct3: int, rs1: int, rs2: int, funct7: int) -> u32:
+    return u32((funct7 << 25) | (rs2 << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | opcode)
+
+def enc_i(opcode: int, rd: int, funct3: int, rs1: int, imm12: int) -> u32:
+    return u32(((imm12 & 0xFFF) << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | opcode)
+
+def enc_s(opcode: int, funct3: int, rs1: int, rs2: int, imm12: int) -> u32:
+    imm: int = imm12 & 0xFFF
+    hi: int = (imm >> 5) & 0x7F
+    lo: int = imm & 0x1F
+    return u32((hi << 25) | (rs2 << 20) | (rs1 << 15) | (funct3 << 12) | (lo << 7) | opcode)
+
+def enc_b(opcode: int, funct3: int, rs1: int, rs2: int, imm13: int) -> u32:
+    imm: int = imm13 & 0x1FFF
+    b12: int = (imm >> 12) & 1
+    b11: int = (imm >> 11) & 1
+    b10_5: int = (imm >> 5) & 0x3F
+    b4_1: int = (imm >> 1) & 0xF
+    return u32((b12 << 31) | (b10_5 << 25) | (rs2 << 20) | (rs1 << 15) | (funct3 << 12) | (b4_1 << 8) | (b11 << 7) | opcode)
+
+def enc_u(opcode: int, rd: int, imm32: int) -> u32:
+    return u32((imm32 & 0xFFFFF000) | (rd << 7) | opcode)
+
+def enc_j(opcode: int, rd: int, imm21: int) -> u32:
+    imm: int = imm21 & 0x1FFFFF
+    j20: int = (imm >> 20) & 1
+    j19_12: int = (imm >> 12) & 0xFF
+    j11: int = (imm >> 11) & 1
+    j10_1: int = (imm >> 1) & 0x3FF
+    return u32((j20 << 31) | (j10_1 << 21) | (j11 << 20) | (j19_12 << 12) | (rd << 7) | opcode)
+
+OP_LOAD: int = 0x03
+OP_STORE: int = 0x23
+OP_IMM: int = 0x13
+OP_REG: int = 0x33
+OP_LUI: int = 0x37
+OP_AUIPC: int = 0x17
+OP_JAL: int = 0x6F
+OP_JALR: int = 0x67
+OP_BRANCH: int = 0x63
+OP_SYSTEM: int = 0x73
+
+
+def new_machine(words: list[u32]) -> Cpu:
+    mem = GuestMemory(4096)
+    code: bytearray = bytearray(len(words) * 4)
+    i: int = 0
+    while i < len(words):
+        code.write_u32_le(i * 4, int(words[i]))
+        i += 1
+    mem.load(code, u32(0))
+    return Cpu(mem, u32(0))
+
+
+# ADDI, ADD: x1=5, x2=7, x3=x1+x2=12
+c1 = new_machine([
+    enc_i(OP_IMM, 1, 0, 0, 5),
+    enc_i(OP_IMM, 2, 0, 0, 7),
+    enc_r(OP_REG, 3, 0, 1, 2, 0x00),
+    enc_i(OP_SYSTEM, 0, 0, 0, 0),
+])
+c1.run(10)
+expect(c1.get(u32(3)) == u32(12), "ADDI/ADD: 5 + 7 == 12")
+expect(c1.halted and c1.exit_reason == "ecall", "ECALL halts the core")
+
+# SUB with a negative (wrapped) result: x5=3, x6=10, x7=x5-x6 == -7 as u32
+c2 = new_machine([
+    enc_i(OP_IMM, 5, 0, 0, 3),
+    enc_i(OP_IMM, 6, 0, 0, 10),
+    enc_r(OP_REG, 7, 0, 5, 6, 0x20),
+    enc_i(OP_SYSTEM, 0, 0, 0, 0),
+])
+c2.run(10)
+expect(c2.get(u32(7)) == u32(0xFFFFFFF9), "SUB: 3 - 10 wraps to 0xFFFFFFF9")
+
+# Overflow edge case: ADD must wrap, never trap. x8 = 0xFFFFFFFF, x9 = 1, x10 = x8+x9 == 0
+c3 = new_machine([
+    enc_i(OP_IMM, 8, 0, 0, -1),
+    enc_i(OP_IMM, 9, 0, 0, 1),
+    enc_r(OP_REG, 10, 0, 8, 9, 0x00),
+    enc_i(OP_SYSTEM, 0, 0, 0, 0),
+])
+c3.run(10)
+expect(c3.get(u32(10)) == u32(0), "ADD wraps at the top of u32 instead of trapping")
+
+# Shifts: x11 = 0x80000000 (LUI), SRAI by 4 sign-fills, SRLI by 4 zero-fills.
+c4 = new_machine([
+    enc_u(OP_LUI, 11, 0x80000000),
+    enc_i(OP_IMM, 12, 0x5, 11, (0x20 << 5) | 4),   # SRAI x12, x11, 4
+    enc_i(OP_IMM, 13, 0x5, 11, 4),                 # SRLI x13, x11, 4
+    enc_i(OP_SYSTEM, 0, 0, 0, 0),
+])
+c4.run(10)
+expect(c4.get(u32(11)) == u32(0x80000000), "LUI loads the upper 20 bits")
+expect(c4.get(u32(12)) == u32(0xF8000000), "SRAI sign-extends")
+expect(c4.get(u32(13)) == u32(0x08000000), "SRLI zero-fills")
+
+# Load/store round trip, plus LB sign extension vs LBU zero extension.
+c5 = new_machine([
+    enc_i(OP_IMM, 1, 0, 0, -1),               # x1 = 0xFFFFFFFF
+    enc_s(OP_STORE, 0x0, 0, 1, 100),          # SB x1, 100(x0)  -> byte 0xFF at addr 100
+    enc_i(OP_LOAD, 2, 0x0, 0, 100),           # LB  x2, 100(x0) -> sign-extended
+    enc_i(OP_LOAD, 3, 0x4, 0, 100),           # LBU x3, 100(x0) -> zero-extended
+    enc_i(OP_IMM, 4, 0, 0, 0x123),
+    enc_s(OP_STORE, 0x2, 0, 4, 200),          # SW x4, 200(x0)
+    enc_i(OP_LOAD, 5, 0x2, 0, 200),           # LW  x5, 200(x0)
+    enc_i(OP_SYSTEM, 0, 0, 0, 0),
+])
+c5.run(10)
+expect(c5.get(u32(2)) == u32(0xFFFFFFFF), "LB sign-extends a 0xFF byte")
+expect(c5.get(u32(3)) == u32(0x000000FF), "LBU zero-extends the same byte")
+expect(c5.get(u32(5)) == u32(0x123), "SW/LW round trip")
+
+# Branch loop: x1 counts down from 5 to 0; x2 counts the iterations taken.
+BNE_BACK: int = -8
+c6 = new_machine([
+    enc_i(OP_IMM, 1, 0, 0, 5),                # x1 = 5
+    enc_i(OP_IMM, 2, 0, 0, 0),                # x2 = 0
+    enc_i(OP_IMM, 1, 0, 1, -1),                # loop: x1 -= 1
+    enc_i(OP_IMM, 2, 0, 2, 1),                 # x2 += 1
+    enc_b(OP_BRANCH, 0x1, 1, 0, BNE_BACK),     # BNE x1, x0, loop
+    enc_i(OP_SYSTEM, 0, 0, 0, 0),
+])
+c6.run(100)
+expect(c6.get(u32(1)) == u32(0), "branch loop counts x1 down to 0")
+expect(c6.get(u32(2)) == u32(5), "branch loop ran exactly 5 times")
+
+# JAL/JALR: jump over a trap instruction and come back through the link register.
+c7 = new_machine([
+    enc_j(OP_JAL, 1, 8),                       # x1 = pc+4 (4); jump to pc+8 (addr 8)
+    enc_i(OP_SYSTEM, 0, 0, 0, 0),               # addr 4: skipped (would halt as ecall)
+    enc_i(OP_IMM, 2, 0, 0, 42),                 # addr 8: x2 = 42
+    enc_i(OP_JALR, 3, 0, 1, 0),                 # addr 12: x3 = pc+4; pc = x1 = 4
+])
+c7.run(10)
+expect(c7.get(u32(1)) == u32(4), "JAL sets the link register to the return address")
+expect(c7.get(u32(2)) == u32(42), "JAL actually skipped the trap instruction")
+expect(c7.halted and c7.exit_reason == "ecall", "JALR landed back on the ecall at address 4")
+
+# Illegal instruction: an all-zero word halts rather than looping forever.
+c8 = new_machine([u32(0)])
+c8.run(10)
+expect(c8.halted and c8.exit_reason == "illegal_instruction", "an all-zero word traps as illegal")
+
+# x0 is hard-wired to zero even when something tries to write it.
+c9 = new_machine([
+    enc_i(OP_IMM, 0, 0, 0, 123),
+    enc_i(OP_SYSTEM, 0, 0, 0, 0),
+])
+c9.run(10)
+expect(c9.get(u32(0)) == u32(0), "x0 stays zero")
+
+print("tigr-daomaidbt: " + str(checks) + " checks passed")

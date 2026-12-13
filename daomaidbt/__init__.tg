@@ -1,1 +1,10 @@
-# daomaidbt: public re-exports for tigr-daomaidbt
+"""daomaidbt: software CPU interpreter / dynamic-binary-translation building blocks for Tigr.
+
+Phase 1 (this release): a pure-interpreter RV32I core (`Cpu`) over flat guest RAM
+(`GuestMemory`). No JIT, no hardware virtualization, no native threads/atomics: see
+MODULE_MAP.md for why, and for what each later phase needs from the Tigr compiler first.
+"""
+
+from ._mem import GuestMemory
+from ._cpu import Cpu
+from ._decode import opcode, rd, rs1, rs2, funct3, funct7, imm_i, imm_s, imm_b, imm_u, imm_j

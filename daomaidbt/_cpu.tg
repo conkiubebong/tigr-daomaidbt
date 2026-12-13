@@ -1,0 +1,228 @@
+"""A pure-interpreter RV32I core: fetch, decode, execute, one instruction at a time.
+
+No JIT, no native threads, no atomics: Tigr's self-hosted native backend does not have those
+yet (see MODULE_MAP.md). This is deliberately the simplest thing that can be called a CPU
+emulator, so it is buildable and testable today; a translating/JIT engine is future work once
+the underlying language features land.
+"""
+
+from ._mem import GuestMemory
+from ._decode import opcode, rd, rs1, rs2, funct3, funct7, imm_i, imm_s, imm_b, imm_u, imm_j
+
+OP_LOAD: u32 = u32(0x03)
+OP_STORE: u32 = u32(0x23)
+OP_IMM: u32 = u32(0x13)
+OP_REG: u32 = u32(0x33)
+OP_LUI: u32 = u32(0x37)
+OP_AUIPC: u32 = u32(0x17)
+OP_JAL: u32 = u32(0x6F)
+OP_JALR: u32 = u32(0x67)
+OP_BRANCH: u32 = u32(0x63)
+OP_SYSTEM: u32 = u32(0x73)
+OP_FENCE: u32 = u32(0x0F)
+
+F3_0: u32 = u32(0x0)
+F3_1: u32 = u32(0x1)
+F3_2: u32 = u32(0x2)
+F3_3: u32 = u32(0x3)
+F3_4: u32 = u32(0x4)
+F3_5: u32 = u32(0x5)
+F3_6: u32 = u32(0x6)
+F3_7: u32 = u32(0x7)
+
+MASK5: u32 = u32(0x1F)
+FUNCT7_ARITH_BIT: u32 = u32(0x20)
+ZERO_U32: u32 = u32(0)
+
+
+class Cpu:
+    """32 general registers (x0 is hard-wired to zero), a program counter, and guest RAM."""
+
+    regs: list[u32]
+    pc: u32
+    mem: GuestMemory
+    halted: bool
+    exit_reason: str
+
+    def __init__(self, mem: GuestMemory, entry: u32) -> None:
+        self.regs = []
+        self.regs.resize(32)
+        self.pc = entry
+        self.mem = mem
+        self.halted = False
+        self.exit_reason = ""
+
+    def get(self, index: u32) -> u32:
+        return self.regs[int(index)]
+
+    def _set(self, index: u32, value: u32) -> None:
+        i: int = int(index)
+        if i != 0:
+            self.regs[i] = value
+
+    def _stop(self, reason: str) -> None:
+        self.halted = True
+        self.exit_reason = reason
+
+    def step(self) -> None:
+        """Execute exactly one instruction, unless already halted."""
+        if self.halted:
+            return
+        instr: u32 = self.mem.read_u32(self.pc)
+        op: u32 = opcode(instr)
+        rd_i: u32 = rd(instr)
+        rs1_i: u32 = rs1(instr)
+        rs2_i: u32 = rs2(instr)
+        f3: u32 = funct3(instr)
+        f7: u32 = funct7(instr)
+        a: u32 = self.get(rs1_i)
+        b: u32 = self.get(rs2_i)
+        next_pc: u32 = self.pc.wrapping_add(u32(4))
+
+        if op == OP_REG:
+            arith: bool = (f7 & FUNCT7_ARITH_BIT) != ZERO_U32
+            if f3 == F3_0:
+                if arith:
+                    self._set(rd_i, a.wrapping_sub(b))
+                else:
+                    self._set(rd_i, a.wrapping_add(b))
+            elif f3 == F3_1:
+                self._set(rd_i, a.wrapping_shl(int(b & MASK5)))
+            elif f3 == F3_2:
+                if a.wrapping_into(i32) < b.wrapping_into(i32):
+                    self._set(rd_i, u32(1))
+                else:
+                    self._set(rd_i, u32(0))
+            elif f3 == F3_3:
+                if a < b:
+                    self._set(rd_i, u32(1))
+                else:
+                    self._set(rd_i, u32(0))
+            elif f3 == F3_4:
+                self._set(rd_i, a ^ b)
+            elif f3 == F3_5:
+                shamt: int = int(b & MASK5)
+                if arith:
+                    self._set(rd_i, a.wrapping_into(i32).wrapping_shr(shamt).wrapping_into(u32))
+                else:
+                    self._set(rd_i, a.wrapping_shr(shamt))
+            elif f3 == F3_6:
+                self._set(rd_i, a | b)
+            elif f3 == F3_7:
+                self._set(rd_i, a & b)
+            else:
+                self._stop("illegal_instruction")
+
+        elif op == OP_IMM:
+            imm: u32 = imm_i(instr).wrapping_into(u32)
+            if f3 == F3_0:
+                self._set(rd_i, a.wrapping_add(imm))
+            elif f3 == F3_1:
+                self._set(rd_i, a.wrapping_shl(int(imm & MASK5)))
+            elif f3 == F3_2:
+                if a.wrapping_into(i32) < imm_i(instr):
+                    self._set(rd_i, u32(1))
+                else:
+                    self._set(rd_i, u32(0))
+            elif f3 == F3_3:
+                if a < imm:
+                    self._set(rd_i, u32(1))
+                else:
+                    self._set(rd_i, u32(0))
+            elif f3 == F3_4:
+                self._set(rd_i, a ^ imm)
+            elif f3 == F3_5:
+                shamt2: int = int(imm & MASK5)
+                if (f7 & FUNCT7_ARITH_BIT) != ZERO_U32:
+                    self._set(rd_i, a.wrapping_into(i32).wrapping_shr(shamt2).wrapping_into(u32))
+                else:
+                    self._set(rd_i, a.wrapping_shr(shamt2))
+            elif f3 == F3_6:
+                self._set(rd_i, a | imm)
+            elif f3 == F3_7:
+                self._set(rd_i, a & imm)
+            else:
+                self._stop("illegal_instruction")
+
+        elif op == OP_LOAD:
+            addr: u32 = a.wrapping_add(imm_i(instr).wrapping_into(u32))
+            if f3 == F3_0:
+                self._set(rd_i, self.mem.read_i8_sext(addr))
+            elif f3 == F3_1:
+                self._set(rd_i, self.mem.read_i16_sext(addr))
+            elif f3 == F3_2:
+                self._set(rd_i, self.mem.read_u32(addr))
+            elif f3 == F3_4:
+                self._set(rd_i, self.mem.read_u8(addr))
+            elif f3 == F3_5:
+                self._set(rd_i, self.mem.read_u16(addr))
+            else:
+                self._stop("illegal_instruction")
+
+        elif op == OP_STORE:
+            addr2: u32 = a.wrapping_add(imm_s(instr).wrapping_into(u32))
+            if f3 == F3_0:
+                self.mem.write_u8(addr2, b)
+            elif f3 == F3_1:
+                self.mem.write_u16(addr2, b)
+            elif f3 == F3_2:
+                self.mem.write_u32(addr2, b)
+            else:
+                self._stop("illegal_instruction")
+
+        elif op == OP_BRANCH:
+            taken: bool = False
+            if f3 == F3_0:
+                taken = a == b
+            elif f3 == F3_1:
+                taken = a != b
+            elif f3 == F3_4:
+                taken = a.wrapping_into(i32) < b.wrapping_into(i32)
+            elif f3 == F3_5:
+                taken = a.wrapping_into(i32) >= b.wrapping_into(i32)
+            elif f3 == F3_6:
+                taken = a < b
+            elif f3 == F3_7:
+                taken = a >= b
+            else:
+                self._stop("illegal_instruction")
+            if taken:
+                next_pc = self.pc.wrapping_add(imm_b(instr).wrapping_into(u32))
+
+        elif op == OP_JAL:
+            self._set(rd_i, next_pc)
+            next_pc = self.pc.wrapping_add(imm_j(instr).wrapping_into(u32))
+
+        elif op == OP_JALR:
+            self._set(rd_i, next_pc)
+            target: u32 = a.wrapping_add(imm_i(instr).wrapping_into(u32))
+            next_pc = target & u32(0xFFFFFFFE)
+
+        elif op == OP_LUI:
+            self._set(rd_i, imm_u(instr).wrapping_into(u32))
+
+        elif op == OP_AUIPC:
+            self._set(rd_i, self.pc.wrapping_add(imm_u(instr).wrapping_into(u32)))
+
+        elif op == OP_FENCE:
+            pass
+
+        elif op == OP_SYSTEM:
+            if imm_i(instr) == i32(1):
+                self._stop("ebreak")
+            else:
+                self._stop("ecall")
+
+        else:
+            self._stop("illegal_instruction")
+
+        if not self.halted:
+            self.pc = next_pc
+
+    def run(self, max_steps: int) -> int:
+        """Step until halted or `max_steps` instructions have run; returns steps taken."""
+        taken: int = 0
+        while not self.halted and taken < max_steps:
+            self.step()
+            taken += 1
+        return taken

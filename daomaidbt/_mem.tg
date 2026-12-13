@@ -1,0 +1,51 @@
+"""Guest RAM as a flat, bounds-checked byte buffer, addressed with u32 offsets.
+
+Plain `bytearray`/`list[u8]` accessors (read_u32_le, write_u8 via indexing, ...) are used instead
+of the `mem` module on purpose: they work identically under `daomai run` and in native builds, on
+every host Tigr targets (the `mem` module and `@extern` FFI are native-only and, per docs/ffi.md,
+only exercised on Windows x64 today). A real `mmap`-backed address space with page permissions is
+not available in Tigr yet; see MODULE_MAP.md for that limitation.
+"""
+
+
+class GuestMemory:
+    """RAM for one emulated machine, `size` bytes starting at guest address 0."""
+
+    bytes: list[u8]
+    size: int
+
+    def __init__(self, size: int) -> None:
+        self.bytes = bytearray(size)
+        self.size = size
+
+    def load(self, data: list[u8], base: u32) -> None:
+        """Copy `data` into guest RAM starting at `base`."""
+        self.bytes.copy_from(data, 0, int(base), len(data))
+
+    def read_u8(self, addr: u32) -> u32:
+        return u32(self.bytes[int(addr)])
+
+    def write_u8(self, addr: u32, value: u32) -> None:
+        self.bytes[int(addr)] = value.wrapping_into(u8)
+
+    def read_u16(self, addr: u32) -> u32:
+        return u32(self.bytes.read_u16_le(int(addr)))
+
+    def write_u16(self, addr: u32, value: u32) -> None:
+        self.bytes.write_u16_le(int(addr), int(value.wrapping_into(u16)))
+
+    def read_u32(self, addr: u32) -> u32:
+        return u32(self.bytes.read_u32_le(int(addr)))
+
+    def write_u32(self, addr: u32, value: u32) -> None:
+        self.bytes.write_u32_le(int(addr), int(value))
+
+    def read_i8_sext(self, addr: u32) -> u32:
+        """The byte at `addr`, sign-extended to 32 bits (for LB)."""
+        raw: u32 = self.read_u8(addr)
+        return ((raw << 24).wrapping_into(i32) >> 24).wrapping_into(u32)
+
+    def read_i16_sext(self, addr: u32) -> u32:
+        """The halfword at `addr`, sign-extended to 32 bits (for LH)."""
+        raw: u32 = self.read_u16(addr)
+        return ((raw << 16).wrapping_into(i32) >> 16).wrapping_into(u32)
