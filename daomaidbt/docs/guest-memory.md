@@ -7,31 +7,36 @@ behaves identically under `daomai run` (the interpreter) and in native builds â€
 
 ## API
 
-```python
-mem = GuestMemory(size)            # size bytes, zero-initialized
-mem.load(data, base)               # copy `data` (a bytearray) into guest RAM at offset `base`
+```text
+mem = GuestMemory(size)            # size: int, bytes of zero-initialized RAM at guest address 0
+mem.load(data, base)               # data: list[u8] (e.g. a bytearray), base: u32
+mem.size                           # int
+mem.bytes                          # list[u8], the backing buffer
 
-mem.read_u8(addr)   -> u8
-mem.read_u16(addr)  -> u16
-mem.read_u32(addr)  -> u32
-mem.read_i8_sext(addr)  -> i32     # byte, sign-extended to 32 bits
-mem.read_i16_sext(addr) -> i32     # halfword, sign-extended to 32 bits
+mem.read_u8(addr)        -> u32    # byte, zero-extended
+mem.read_u16(addr)       -> u32    # little-endian halfword, zero-extended
+mem.read_u32(addr)       -> u32    # little-endian word
+mem.read_i8_sext(addr)   -> u32    # byte, sign-extended to 32 bits
+mem.read_i16_sext(addr)  -> u32    # halfword, sign-extended to 32 bits
 
-mem.write_u8(addr, value)
-mem.write_u16(addr, value)
-mem.write_u32(addr, value)
+mem.write_u8(addr, value)          # stores the low 8 bits of value
+mem.write_u16(addr, value)         # stores the low 16 bits, little-endian
+mem.write_u32(addr, value)         # little-endian
 ```
 
-All addresses and sizes are `u32`. An access past the end of the allocated RAM is not a Tigr
-exception you can catch â€” it traps and ends the process (see
-[Limitations and roadmap](limitations.md#traps-are-not-catchable)). This matches real hardware
-behavior for an out-of-range guest access closely enough for an interpreter core, and is the same
-bounds-checking `bytearray` already gives every Tigr program.
+Addresses and values are `u32`. An access or `load` that runs past the end of the allocated RAM is
+not a Tigr exception you can catch: it traps and ends the process (see
+[Limitations and roadmap](limitations.md#traps-are-not-catchable)). The bounds checking is the one
+`bytearray` already gives every Tigr program.
 
 ## Example: round-tripping a word
 
-```python
+```tigr
+from daomaidbt import GuestMemory
+
 mem = GuestMemory(4096)
 mem.write_u32(u32(0x100), u32(0xdeadbeef))
-print(mem.read_u32(u32(0x100)))      # 3735928559
+print(int(mem.read_u32(u32(0x100))))          # 3735928559
+print(int(mem.read_u8(u32(0x100))))           # 239
+print(int(mem.read_i8_sext(u32(0x100))))      # 4294967279 (0xFFFFFFEF)
 ```

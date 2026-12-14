@@ -8,13 +8,7 @@ daomai install tigr-daomaidbt
 
 ## Import
 
-```python
-import daomaidbt
-```
-
-or import the pieces you need directly:
-
-```python
+```text
 from daomaidbt import GuestMemory, Cpu
 ```
 
@@ -23,22 +17,24 @@ from daomaidbt import GuestMemory, Cpu
 This loads two RV32I instructions (`ADDI x1, x0, 5` then `EBREAK`) into guest RAM at address 0 and
 runs the core until it halts:
 
-```python
+```tigr
 from daomaidbt import GuestMemory, Cpu
 
-program: bytearray = bytearray([
-    0x93, 0x00, 0x50, 0x00,  # addi x1, x0, 5
-    0x73, 0x00, 0x10, 0x00,  # ebreak
-])
+program: bytearray = bytearray(8)
+program.write_u32_le(0, 0x00500093)    # addi x1, x0, 5
+program.write_u32_le(4, 0x00100073)    # ebreak
 
 mem = GuestMemory(1 << 20)       # 1 MiB of guest RAM
 mem.load(program, u32(0))
 cpu = Cpu(mem, u32(0))           # entry point: address 0
 cpu.run(100000)                  # step budget
 
-print(cpu.get(u32(1)))           # 5
+print(int(cpu.get(u32(1))))      # 5
 print(cpu.halted)                # True
-print(cpu.exit_reason)           # "ebreak"
+print(cpu.exit_reason)           # ebreak
 ```
+
+Registers, addresses and instruction words are `u32`. `print()` does not take a `u32`, so convert
+with `int()` first.
 
 Next: [Guest memory](guest-memory.md), [Instruction decoding](decoding.md), [CPU interpreter](cpu.md).

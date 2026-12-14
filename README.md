@@ -8,33 +8,33 @@ Software CPU interpreter / dynamic binary translation building blocks for Tigr: 
 daomai install tigr-daomaidbt
 ```
 
-## Import
+## Quick start
 
-```python
-import daomaidbt
+```tigr
+from daomaidbt import GuestMemory, Cpu
+
+mem = GuestMemory(4096)
+mem.write_u32(u32(0), u32(0x00500093))    # addi x1, x0, 5
+mem.write_u32(u32(4), u32(0x00100073))    # ebreak
+cpu = Cpu(mem, u32(0))
+cpu.run(100)
+print(int(cpu.get(u32(1))), cpu.exit_reason)    # 5 ebreak
 ```
 
 ## Status
 
 Phase 1: a pure-interpreter RV32I core (`daomaidbt.Cpu` over `daomaidbt.GuestMemory`), covering
-the full RV32I base integer ISA. No JIT, no hardware virtualization, no multi-core scheduling yet
-— those need language/compiler features Tigr does not have today; see MODULE_MAP.md.
+the full RV32I base integer ISA. No JIT, no hardware virtualization, no multi-core scheduling yet.
+Those need language/compiler features Tigr does not have today; see
+[Limitations and roadmap](daomaidbt/docs/limitations.md). Verified on Windows x64.
 
-```python
-from daomaidbt import GuestMemory, Cpu
+## Imports
 
-mem = GuestMemory(1 << 20)
-mem.load(program_bytes, u32(0))
-cpu = Cpu(mem, u32(0))
-cpu.run(100000)
-print(cpu.get(u32(10)), cpu.halted, cpu.exit_reason)
-```
+| Import | Gives | Page |
+|---|---|---|
+| `daomaidbt` | `GuestMemory`, flat guest RAM | [Guest memory](daomaidbt/docs/guest-memory.md) |
+| `daomaidbt` | `Cpu`, the RV32I interpreter | [CPU interpreter](daomaidbt/docs/cpu.md) |
+| `daomaidbt` | `opcode`, `rd`, `imm_i` and the other field decoders | [Instruction decoding](daomaidbt/docs/decoding.md) |
 
-## Docs
-
-- [Quick start](daomaidbt/docs/quick-start.md)
-- [Guest memory](daomaidbt/docs/guest-memory.md)
-- [Instruction decoding](daomaidbt/docs/decoding.md)
-- [CPU interpreter](daomaidbt/docs/cpu.md)
-- [Limitations and roadmap](daomaidbt/docs/limitations.md)
-- [Module map](daomaidbt/MODULE_MAP.md)
+Full index: [daomaidbt/docs/README.md](daomaidbt/docs/README.md). Module map:
+[daomaidbt/MODULE_MAP.md](daomaidbt/MODULE_MAP.md). Licence: MIT or Apache-2.0.
