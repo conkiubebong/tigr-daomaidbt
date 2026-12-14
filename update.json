@@ -1,7 +1,7 @@
 {
   "name": "tigr_daomaidbt",
   "description": "Software CPU interpreter / dynamic binary translation building blocks for Tigr: starts with a pure RV32I interpreter (decode, register file, flat guest-memory model), no JIT yet.",
-  "latest": "v0.1.1",
+  "latest": "v0.2.0",
   "versions": {
     "v0.1.0": {
       "url": "https://github.com/conkiubebong/tigr-daomaidbt/releases/download/v0.1.0/tigr-daomaidbt-v0.1.0.zip",
@@ -13,6 +13,12 @@
       "url": "https://github.com/conkiubebong/tigr-daomaidbt/releases/download/v0.1.1/tigr-daomaidbt-v0.1.1.zip",
       "sha256": "ed698941fdf21821397ee89ea297518fb4a82b0f34af8f1751ed80372647f03a",
       "date": "2026-12-13",
+      "dependencies": {}
+    },
+    "v0.2.0": {
+      "url": "https://github.com/conkiubebong/tigr_daomaidbt/releases/download/v0.2.0/tigr_daomaidbt-v0.2.0.zip",
+      "sha256": "ba99b596d0f510a20055aa3b55de000fec2b561bdaba1734569ee7a8e1356b05",
+      "date": "2026-12-15",
       "dependencies": {}
     }
   },
