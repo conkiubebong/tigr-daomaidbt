@@ -1,4 +1,5 @@
-"""Guest RAM as a flat, bounds-checked byte buffer, addressed with u32 offsets.
+"""Guest RAM as a flat, bounds-checked byte buffer, addressed with u32 offsets, with optional
+MMIO regions that intercept reads and writes instead of touching RAM.
 
 Plain `bytearray`/`list[u8]` accessors (read_u32_le, write_u8 via indexing, ...) are used instead
 of the `mem` module on purpose: they work identically under `daomai run` and in native builds, on
@@ -7,37 +8,99 @@ only exercised on Windows x64 today). A real `mmap`-backed address space with pa
 not available in Tigr yet; see MODULE_MAP.md for that limitation.
 """
 
+from typing import Callable
+
 
 class GuestMemory:
-    """RAM for one emulated machine, `size` bytes starting at guest address 0."""
+    """RAM for one emulated machine, `size` bytes starting at guest address 0, plus any MMIO
+    regions mapped with `map_mmio`. `Cpu` reaches every load, store and instruction fetch through
+    this class's `read_*`/`write_*` methods, so a mapped region intercepts guest code exactly as
+    it would on real hardware (see docs/mmio.md for scope and caveats)."""
 
     bytes: list[u8]
     size: int
+    mmio_base: list[u32]
+    mmio_size: list[u32]
+    mmio_read: list[Callable[[u32, int], u32]]
+    mmio_write: list[Callable[[u32, int, u32], None]]
 
     def __init__(self, size: int) -> None:
         self.bytes = bytearray(size)
         self.size = size
+        self.mmio_base = []
+        self.mmio_size = []
+        self.mmio_read = []
+        self.mmio_write = []
+
+    def map_mmio(
+        self,
+        base: u32,
+        size: u32,
+        read: Callable[[u32, int], u32],
+        write: Callable[[u32, int, u32], None],
+    ) -> None:
+        """Intercept every access with `base <= addr < base + size`: `read(addr, width)` replaces
+        a RAM read and `write(addr, width, value)` replaces a RAM write, `width` the access size
+        in bytes (1, 2 or 4). Regions must not overlap each other or wrap past `u32` max; neither
+        is checked. An access that only partly falls inside a region (addr in range but
+        addr + width - 1 outside it, or the reverse) is treated as inside if `addr` itself is in
+        range — see docs/mmio.md#partial-and-misaligned-accesses."""
+        self.mmio_base.append(base)
+        self.mmio_size.append(size)
+        self.mmio_read.append(read)
+        self.mmio_write.append(write)
+
+    def _mmio_index(self, addr: u32) -> int:
+        i: int = 0
+        while i < len(self.mmio_base):
+            base: u32 = self.mmio_base[i]
+            if addr >= base and addr < base.wrapping_add(self.mmio_size[i]):
+                return i
+            i += 1
+        return -1
 
     def load(self, data: list[u8], base: u32) -> None:
-        """Copy `data` into guest RAM starting at `base`."""
+        """Copy `data` into guest RAM starting at `base`. Never intercepted by an MMIO region:
+        this writes RAM directly, the same as the backing `bytearray` always has."""
         self.bytes.copy_from(data, 0, int(base), len(data))
 
     def read_u8(self, addr: u32) -> u32:
+        i: int = self._mmio_index(addr)
+        if i >= 0:
+            return self.mmio_read[i](addr, 1)
         return u32(self.bytes[int(addr)])
 
     def write_u8(self, addr: u32, value: u32) -> None:
+        i: int = self._mmio_index(addr)
+        if i >= 0:
+            self.mmio_write[i](addr, 1, value)
+            return
         self.bytes[int(addr)] = value.wrapping_into(u8)
 
     def read_u16(self, addr: u32) -> u32:
+        i: int = self._mmio_index(addr)
+        if i >= 0:
+            return self.mmio_read[i](addr, 2)
         return u32(self.bytes.read_u16_le(int(addr)))
 
     def write_u16(self, addr: u32, value: u32) -> None:
+        i: int = self._mmio_index(addr)
+        if i >= 0:
+            self.mmio_write[i](addr, 2, value)
+            return
         self.bytes.write_u16_le(int(addr), int(value.wrapping_into(u16)))
 
     def read_u32(self, addr: u32) -> u32:
+        i: int = self._mmio_index(addr)
+        if i >= 0:
+            return self.mmio_read[i](addr, 4)
         return u32(self.bytes.read_u32_le(int(addr)))
 
     def write_u32(self, addr: u32, value: u32) -> None:
+        i: int = self._mmio_index(addr)
+        if i >= 0:
+            self.mmio_write[i](addr, 4, value)
+            return
         self.bytes.write_u32_le(int(addr), int(value))
 
     def read_i8_sext(self, addr: u32) -> u32:

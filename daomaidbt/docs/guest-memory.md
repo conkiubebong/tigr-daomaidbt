@@ -29,6 +29,9 @@ not a Tigr exception you can catch: it traps and ends the process (see
 [Limitations and roadmap](limitations.md#traps-are-not-catchable)). The bounds checking is the one
 `bytearray` already gives every Tigr program.
 
+A `read_*`/`write_*` call first checks whether `addr` falls inside a region mapped with
+`map_mmio` (see [MMIO](mmio.md)); only then does it fall through to this bounds-checked RAM.
+
 ## Example: round-tripping a word
 
 ```tigr

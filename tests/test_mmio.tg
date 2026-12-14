@@ -1,0 +1,55 @@
+from daomaidbt import GuestMemory, Cpu
+
+# A trivial MMIO device: reading returns a running count of reads, writing records the
+# last value written.
+class CounterDevice:
+    reads: u32
+    last_write: u32
+
+    def __init__(self) -> None:
+        self.reads = u32(0)
+        self.last_write = u32(0xFFFFFFFF)
+
+    def mmio_read(self, addr: u32, width: int) -> u32:
+        self.reads = self.reads.wrapping_add(u32(1))
+        return self.reads
+
+    def mmio_write(self, addr: u32, width: int, value: u32) -> None:
+        self.last_write = value
+
+
+# Direct read_u32/write_u32 against a mapped region, no Cpu involved.
+mem = GuestMemory(4096)
+device = CounterDevice()
+mem.map_mmio(u32(0x1000), u32(0x10), device.mmio_read, device.mmio_write)
+
+assert int(mem.read_u32(u32(0x1000))) == 1    # first mmio read
+assert int(mem.read_u32(u32(0x1000))) == 2    # second mmio read
+mem.write_u32(u32(0x1004), u32(0xdeadbeef))
+assert int(device.last_write) == 0xdeadbeef    # device saw the write
+assert int(mem.read_u32(u32(0x0100))) == 0    # ordinary RAM (outside the mapped region) is unaffected
+
+# End to end: a guest program that stores through x2 (pointed at the MMIO region) and loads
+# it back, proving `Cpu`'s SW/LW reach the device, not RAM.
+words: list[u32] = [
+    u32(0x00001137),    # lui x2, 0x1            ; x2 = 0x1000
+    u32(0x00700093),    # addi x1, x0, 7         ; x1 = 7
+    u32(0x00112023),    # sw x1, 0(x2)           ; device.mmio_write(0x1000, 4, 7)
+    u32(0x00012183),    # lw x3, 0(x2)           ; x3 = device.mmio_read(0x1000, 4)
+    u32(0x00100073),    # ebreak
+]
+mem2 = GuestMemory(4096)
+device2 = CounterDevice()
+mem2.map_mmio(u32(0x1000), u32(0x10), device2.mmio_read, device2.mmio_write)
+i: int = 0
+while i < len(words):
+    mem2.write_u32(u32(i * 4), words[i])
+    i += 1
+
+cpu = Cpu(mem2, u32(0))
+cpu.run(100)
+assert cpu.exit_reason == "ebreak"
+assert int(device2.last_write) == 7    # device saw the SW
+assert int(cpu.get(u32(3))) == 1    # LW came from the device, not RAM
+
+print("tigr-daomaidbt mmio: ok")
